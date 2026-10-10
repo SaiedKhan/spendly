@@ -1,6 +1,19 @@
 from flask import Flask, render_template
 
+from database.db import get_db, init_db, seed_db
+
 app = Flask(__name__)
+
+
+# ------------------------------------------------------------------ #
+# Startup                                                             #
+# ------------------------------------------------------------------ #
+
+# The schema and demo data must exist before the first request runs.
+# Both calls are safe to repeat, so this is fine on every boot.
+with app.app_context():
+    init_db()
+    seed_db()
 
 
 # ------------------------------------------------------------------ #

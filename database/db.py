@@ -1,5 +1,180 @@
-# Students will write this file in Step 1 — Database Setup
-# This file should contain:
-#   get_db()   — returns a SQLite connection with row_factory and foreign keys enabled
-#   init_db()  — creates all tables using CREATE TABLE IF NOT EXISTS
-#   seed_db()  — inserts sample data for development
+"""SQLite helpers for Spendly.
+
+get_db()   — a connection with row_factory and foreign keys enabled
+init_db()  — creates all tables
+seed_db()  — inserts sample data for development
+"""
+
+import os
+import sqlite3
+from datetime import date
+
+from werkzeug.security import generate_password_hash
+
+# The database lives next to app.py, at the project root.
+DB_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "spendly.db",
+)
+
+
+# ------------------------------------------------------------------ #
+# Connection                                                          #
+# ------------------------------------------------------------------ #
+
+def get_db():
+    """Return a SQLite connection whose rows behave like dicts.
+
+    Foreign keys are off by default in SQLite, so enable them on every
+    connection or ON DELETE CASCADE is silently ignored.
+    """
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
+
+
+# ------------------------------------------------------------------ #
+# Schema                                                              #
+# ------------------------------------------------------------------ #
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    name          TEXT NOT NULL,
+    email         TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    created_at    TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS categories (
+    id   INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE
+);
+
+CREATE TABLE IF NOT EXISTS expenses (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     INTEGER NOT NULL,
+    category_id INTEGER NOT NULL,
+    amount      REAL NOT NULL CHECK (amount > 0),
+    spent_on    TEXT NOT NULL,
+    description TEXT,
+    created_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id)     REFERENCES users (id)      ON DELETE CASCADE,
+    FOREIGN KEY (category_id) REFERENCES categories (id) ON DELETE RESTRICT
+);
+
+-- Most queries filter one user's expenses over a date range.
+CREATE INDEX IF NOT EXISTS idx_expenses_user_date
+    ON expenses (user_id, spent_on);
+"""
+
+
+def init_db():
+    """Create every table. Safe to run on an existing database."""
+    conn = get_db()
+    try:
+        with conn:
+            conn.executescript(SCHEMA)
+    finally:
+        conn.close()
+
+
+# ------------------------------------------------------------------ #
+# Sample data                                                         #
+# ------------------------------------------------------------------ #
+
+DEFAULT_CATEGORIES = [
+    "Food", "Transport", "Bills",
+    "Health", "Entertainment", "Shopping", "Other",
+]
+
+# (category, amount, description) — every category appears at least once.
+# Dates are generated per run, so the demo data never drifts out of the
+# current month.
+SAMPLE_EXPENSES = [
+    ("Food",          12.50, "Lunch at the cafe"),
+    ("Food",          78.90, "Weekly groceries"),
+    ("Transport",     45.00, "Monthly metro pass"),
+    ("Bills",         62.30, "Electricity bill"),
+    ("Health",        30.00, "Pharmacy"),
+    ("Entertainment", 15.99, "Streaming subscription"),
+    ("Shopping",     120.00, "New running shoes"),
+    ("Other",         25.00, "Gift for a friend"),
+]
+
+
+def _spread_dates(count):
+    """`count` ISO dates spread across the current month, oldest first.
+
+    Anchored to today so nothing is dated in the future; early in the month
+    the dates bunch up rather than overshoot into next month.
+    """
+    today = date.today()
+    if count == 1 or today.day == 1:
+        return [today.isoformat()] * count
+    return [
+        today.replace(day=1 + round(i * (today.day - 1) / (count - 1))).isoformat()
+        for i in range(count)
+    ]
+
+
+def seed_db():
+    """Insert the default categories, a demo user and a few expenses.
+
+    Categories are topped up on every run, so a newly added one reaches a
+    database that already exists. The demo user and its expenses are only
+    seeded into a database with no users at all, so repeat runs neither
+    duplicate rows nor resurrect records someone deleted.
+    """
+    conn = get_db()
+    try:
+        with conn:
+            conn.executemany(
+                "INSERT OR IGNORE INTO categories (name) VALUES (?)",
+                [(name,) for name in DEFAULT_CATEGORIES],
+            )
+
+            # Any existing account means this database is not fresh.
+            if conn.execute("SELECT COUNT(*) AS n FROM users").fetchone()["n"]:
+                return
+
+            # Plain INSERT, not INSERT OR IGNORE: the guard above already
+            # proved the table is empty, and lastrowid goes stale on a row
+            # that was ignored, which would misattribute every expense below.
+            user_id = conn.execute(
+                """INSERT INTO users (name, email, password_hash)
+                   VALUES (?, ?, ?)""",
+                ("Demo User", "demo@spendly.com",
+                 generate_password_hash("demo123")),
+            ).lastrowid
+
+            categories = {
+                row["name"]: row["id"]
+                for row in conn.execute("SELECT id, name FROM categories")
+            }
+            dates = _spread_dates(len(SAMPLE_EXPENSES))
+            conn.executemany(
+                """INSERT INTO expenses
+                       (user_id, category_id, amount, spent_on, description)
+                   VALUES (?, ?, ?, ?, ?)""",
+                [
+                    (user_id, categories[category], amount, spent_on, description)
+                    for (category, amount, description), spent_on
+                    in zip(SAMPLE_EXPENSES, dates)
+                ],
+            )
+    finally:
+        conn.close()
+
+
+if __name__ == "__main__":
+    init_db()
+    seed_db()
+    conn = get_db()
+    try:
+        accounts = [row["email"] for row in conn.execute("SELECT email FROM users")]
+    finally:
+        conn.close()
+    print(f"Database ready at {DB_PATH}")
+    print(f"Accounts: {', '.join(accounts) or 'none'}")
