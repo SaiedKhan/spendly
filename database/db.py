@@ -1,8 +1,10 @@
 """SQLite helpers for Spendly.
 
-get_db()   — a connection with row_factory and foreign keys enabled
-init_db()  — creates all tables
-seed_db()  — inserts sample data for development
+get_db()             — a connection with row_factory and foreign keys enabled
+init_db()            — creates all tables
+seed_db()            — inserts sample data for development
+get_user_by_email()  — one account, or None
+create_user()        — hashes the password and inserts an account
 """
 
 import os
@@ -164,6 +166,51 @@ def seed_db():
                     in zip(SAMPLE_EXPENSES, dates)
                 ],
             )
+    finally:
+        conn.close()
+
+
+# ------------------------------------------------------------------ #
+# Queries                                                             #
+# ------------------------------------------------------------------ #
+
+def _normalise_email(email):
+    """Trim and lowercase, so one address has exactly one stored form.
+
+    SQLite's UNIQUE is case-sensitive, so without this
+    Demo@Spendly.com and demo@spendly.com would both register.
+    """
+    return (email or "").strip().lower()
+
+
+def get_user_by_email(email):
+    """Return the account with this email as a Row, or None."""
+    conn = get_db()
+    try:
+        return conn.execute(
+            "SELECT * FROM users WHERE email = ?",
+            (_normalise_email(email),),
+        ).fetchone()
+    finally:
+        conn.close()
+
+
+def create_user(name, email, password):
+    """Insert an account with a hashed password and return its id.
+
+    The plaintext password never leaves this function. A duplicate email
+    raises sqlite3.IntegrityError for the caller to present; created_at
+    is left to its column default.
+    """
+    conn = get_db()
+    try:
+        with conn:
+            return conn.execute(
+                """INSERT INTO users (name, email, password_hash)
+                   VALUES (?, ?, ?)""",
+                (name.strip(), _normalise_email(email),
+                 generate_password_hash(password)),
+            ).lastrowid
     finally:
         conn.close()
 
