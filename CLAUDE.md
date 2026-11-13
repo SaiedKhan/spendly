@@ -23,7 +23,7 @@ templates/              base.html + one template per page
 static/css/style.css    all shared styling; :root holds every design token
 static/css/landing.css  landing-page-only styling
 conftest.py             at the ROOT, not in tests/ — see its docstring for why
-tests/                  test_db.py, test_register.py
+tests/                  test_db.py, test_register.py, test_login.py, test_profile.py
 .claude/specs/          one spec per roadmap step
 spendly.db              gitignored; recreated on boot
 ```
@@ -55,8 +55,8 @@ disables `ON DELETE CASCADE`.
 |---|---|---|---|
 | 01 | Database setup | `01-database-setup.md` | **Complete** |
 | 02 | Registration | `02-registration.md` | **Complete** |
-| 03 | Login and logout | `03-login-and-logout.md` | Spec written, not implemented |
-| 04 | Profile page (hardcoded UI) | `04-profile-page.md` | Spec written, not implemented |
+| 03 | Login and logout | `03-login-and-logout.md` | **Complete** |
+| 04 | Profile page (hardcoded UI) | `04-profile-page.md` | **Complete** |
 | 05 | Wire the profile page to real queries | — | Not started |
 | 06 | Unassigned | — | Unknown — no spec or stub names this step |
 | 07 | Add expense | — | Stub: `/expenses/add` |
@@ -85,11 +85,19 @@ Placeholder routes live in their own commented section at the bottom of
 - First failure wins: set one `error` string and re-render the template with the
   submitted values (never the password). See `register()` for the pattern.
 - Redirect after a successful POST, so a refresh cannot resubmit.
-- Sessions use `flask.session` with `session["user_id"]` (integer). This requires
-  `app.secret_key`, which **is not set yet** — add it with Step 03.
+- Sessions use `flask.session`, holding `session["user_id"]` (integer) and
+  `session["user_name"]`. `app.secret_key` is read from `SECRET_KEY` in the
+  environment, with a development-only default. Without a secret key Flask
+  hands out a `NullSession` and every session write raises.
+- `login()` calls `session.clear()` before setting anything, so nothing a
+  previous visitor left in the browser survives into a new login.
 
 ### Templates
 - Every template extends `base.html`.
+- Display formatting belongs in a template filter, not in the view's data.
+  `datefmt` renders a stored date (`{{ txn.spent_on|datefmt }}`, or with a
+  pattern: `|datefmt('%B %Y')`) and `initials` renders an avatar. This keeps
+  the dicts a view passes shaped like the database rows they will become.
 - `url_for()` for every internal link and static asset — never a hardcoded path.
 - Class names are kebab-case with a section prefix: `auth-card`, `hero-title`,
   `legal-section`.
@@ -101,7 +109,8 @@ Placeholder routes live in their own commented section at the bottom of
   `--paper-warm`, `--paper-card`, `--accent`, `--accent-light`, `--accent-2`,
   `--accent-2-light`, `--danger`, `--danger-light`, `--border`, `--border-soft`,
   `--font-display`, `--font-body`, `--max-width`, `--auth-width`,
-  `--prose-width`, `--radius-sm`, `--radius-md`, `--radius-lg`.
+  `--prose-width`, `--radius-sm`, `--radius-md`, `--radius-lg`, and one
+  `--cat-<name>` / `--cat-<name>-bg` pair per expense category.
   Need a new colour? Add a token, don't inline the hex.
 - **No inline `style` attributes.** For a value that varies, use a modifier class
   — `.mock-bar-2` is the existing precedent.
