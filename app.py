@@ -1,6 +1,8 @@
+import os
 import sqlite3
 
-from flask import Flask, redirect, render_template, request, url_for
+from flask import Flask, redirect, render_template, request, session, url_for
+from werkzeug.security import check_password_hash
 
 from database.db import (
     create_user,
@@ -11,6 +13,11 @@ from database.db import (
 )
 
 app = Flask(__name__)
+
+# Sessions are signed with this key; without one Flask hands out a
+# NullSession and every write to session raises. The default is for local
+# development only and is overridden from the environment anywhere else.
+app.secret_key = os.environ.get("SECRET_KEY", "dev-only-change-before-deploy")
 
 
 # ------------------------------------------------------------------ #
@@ -33,6 +40,10 @@ MIN_PASSWORD_LENGTH = 8
 # Used for both the pre-check and the IntegrityError below, so the two
 # paths cannot drift apart.
 EMAIL_TAKEN = "An account with that email already exists."
+
+# One message for both failures. Saying "no such account" would turn the
+# login form into a test for which emails are registered.
+INVALID_CREDENTIALS = "Invalid email or password."
 
 
 def _email_looks_valid(email):
@@ -95,9 +106,32 @@ def register():
     return render_template("register.html", error=error, name=name, email=email)
 
 
-@app.route("/login")
+@app.route("/login", methods=["GET", "POST"])
 def login():
-    return render_template("login.html")
+    if request.method == "GET":
+        return render_template("login.html")
+
+    email = request.form.get("email", "").strip().lower()
+    password = request.form.get("password", "")
+
+    user = get_user_by_email(email)
+    # Both conditions produce the same message, so an unknown email and a
+    # wrong password are indistinguishable from the outside.
+    if user is None or not check_password_hash(user["password_hash"], password):
+        return render_template("login.html", error=INVALID_CREDENTIALS, email=email)
+
+    # Start from an empty session, so nothing a previous visitor left in
+    # this browser survives into the new login.
+    session.clear()
+    session["user_id"] = user["id"]
+    session["user_name"] = user["name"]
+    return redirect(url_for("landing"))
+
+
+@app.route("/logout")
+def logout():
+    session.clear()
+    return redirect(url_for("landing"))
 
 
 @app.route("/terms")
@@ -113,11 +147,6 @@ def privacy():
 # ------------------------------------------------------------------ #
 # Placeholder routes — students will implement these                  #
 # ------------------------------------------------------------------ #
-
-@app.route("/logout")
-def logout():
-    return "Logout — coming in Step 3"
-
 
 @app.route("/profile")
 def profile():

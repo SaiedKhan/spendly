@@ -133,7 +133,7 @@ def test_created_at_is_populated(client):
 
 
 def test_registering_does_not_log_the_user_in(client):
-    """Sessions are Step 3 — there is no secret_key in app.py yet."""
+    """Registration never touches the session, so no cookie is issued."""
     assert "Set-Cookie" not in post(client).headers
 
 
