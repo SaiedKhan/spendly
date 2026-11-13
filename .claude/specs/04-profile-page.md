@@ -25,9 +25,20 @@ No database changes. The existing `users` and `expenses` tables are sufficient.
 - `app.py` — replace the `/profile` stub with a real view function that:
   - Redirects unauthenticated users to `/login`
   - Passes hardcoded context variables to `profile.html`
+  - Registers the `datefmt` and `initials` template filters, so the
+    hardcoded dicts can keep the column names Step 5 will return instead
+    of carrying pre-formatted display strings
+- `templates/base.html` — the navbar is unconditionally logged-out; add the
+  logged-in branch (username + logout link). Required by the Definition of
+  Done below, which the original file list omitted.
+- `static/css/style.css` — none of the classes this page needs exist yet.
+  Adds the `--cat-*` tokens and a `Profile page` section. Also required by
+  the "no hex values in profile.html" and "no inline styles" rules, which
+  cannot be met without somewhere else to put the styling.
 
 ## Files to create
 - `templates/profile.html`
+- `tests/test_profile.py`
 
 ## New dependencies
 No new dependencies.

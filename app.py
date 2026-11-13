@@ -1,5 +1,6 @@
 import os
 import sqlite3
+from datetime import datetime
 
 from flask import Flask, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash
@@ -59,6 +60,97 @@ def _email_looks_valid(email):
     if not local or "@" in domain or "." not in domain:
         return False
     return all(domain.split("."))
+
+
+
+# ------------------------------------------------------------------ #
+# Template filters                                                    #
+# ------------------------------------------------------------------ #
+
+@app.template_filter("datefmt")
+def datefmt(value, pattern="%d %b %Y"):
+    """Format a stored date for display.
+
+    Dates are TEXT in SQLite: spent_on is "YYYY-MM-DD" and created_at is
+    "YYYY-MM-DD HH:MM:SS", so the first ten characters are the date in
+    both cases.
+    """
+    return datetime.strptime(str(value)[:10], "%Y-%m-%d").strftime(pattern)
+
+
+@app.template_filter("initials")
+def initials(name):
+    """One or two letters for the avatar. Never more, whatever the name."""
+    parts = (name or "").split()
+    if not parts:
+        return "?"
+    if len(parts) == 1:
+        return parts[0][:1].upper()
+    return (parts[0][:1] + parts[-1][:1]).upper()
+
+
+# ------------------------------------------------------------------ #
+# Profile page data — hardcoded for Step 4                            #
+# ------------------------------------------------------------------ #
+
+# Step 5 replaces every constant below with a query. The keys are the
+# column names those queries will return, so only the data source
+# changes then — profile.html stays exactly as it is:
+#
+#   transactions  SELECT e.spent_on, e.description, c.name AS category,
+#                        e.amount
+#                   FROM expenses e
+#                   JOIN categories c ON c.id = e.category_id
+#                  WHERE e.user_id = ? ORDER BY e.spent_on DESC
+#
+#   categories    SELECT c.name AS category, SUM(e.amount) AS total ...
+#
+# The figures mirror SAMPLE_EXPENSES in database/db.py, so the page looks
+# the same before and after the swap and any visual change is a real bug.
+
+PROFILE_USER = {
+    "name": "Demo User",
+    "email": "demo@spendly.com",
+    "created_at": "2026-03-18",
+}
+
+PROFILE_STATS = {
+    "total_spent": 389.69,
+    "transaction_count": 8,
+    "top_category": "Shopping",
+}
+
+PROFILE_TRANSACTIONS = [
+    {"spent_on": "2026-11-13", "description": "Gift for a friend",
+     "category": "Other", "amount": 25.00},
+    {"spent_on": "2026-11-11", "description": "New running shoes",
+     "category": "Shopping", "amount": 120.00},
+    {"spent_on": "2026-11-10", "description": "Streaming subscription",
+     "category": "Entertainment", "amount": 15.99},
+    {"spent_on": "2026-11-08", "description": "Pharmacy",
+     "category": "Health", "amount": 30.00},
+    {"spent_on": "2026-11-06", "description": "Electricity bill",
+     "category": "Bills", "amount": 62.30},
+    {"spent_on": "2026-11-04", "description": "Monthly metro pass",
+     "category": "Transport", "amount": 45.00},
+    {"spent_on": "2026-11-03", "description": "Weekly groceries",
+     "category": "Food", "amount": 78.90},
+    {"spent_on": "2026-11-01", "description": "Lunch at the cafe",
+     "category": "Food", "amount": 12.50},
+]
+
+# `width` is the bar length as a share of the largest category, rounded
+# to the nearest 5. It is a class suffix rather than a style attribute,
+# because the spec forbids inline styles.
+PROFILE_CATEGORIES = [
+    {"category": "Shopping",      "total": 120.00, "width": 100},
+    {"category": "Food",          "total": 91.40,  "width": 75},
+    {"category": "Bills",         "total": 62.30,  "width": 50},
+    {"category": "Transport",     "total": 45.00,  "width": 40},
+    {"category": "Health",        "total": 30.00,  "width": 25},
+    {"category": "Other",         "total": 25.00,  "width": 20},
+    {"category": "Entertainment", "total": 15.99,  "width": 15},
+]
 
 
 # ------------------------------------------------------------------ #
@@ -144,14 +236,23 @@ def privacy():
     return render_template("privacy.html")
 
 
+@app.route("/profile")
+def profile():
+    if not session.get("user_id"):
+        return redirect(url_for("login"))
+
+    return render_template(
+        "profile.html",
+        user=PROFILE_USER,
+        stats=PROFILE_STATS,
+        transactions=PROFILE_TRANSACTIONS,
+        categories=PROFILE_CATEGORIES,
+    )
+
+
 # ------------------------------------------------------------------ #
 # Placeholder routes — students will implement these                  #
 # ------------------------------------------------------------------ #
-
-@app.route("/profile")
-def profile():
-    return "Profile page — coming in Step 4"
-
 
 @app.route("/expenses/add")
 def add_expense():
