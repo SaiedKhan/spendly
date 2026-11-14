@@ -1,16 +1,27 @@
+import os
 import sqlite3
+from datetime import datetime
 
-from flask import Flask, redirect, render_template, request, url_for
+from flask import Flask, redirect, render_template, request, session, url_for
+from werkzeug.security import check_password_hash
 
 from database.db import (
     create_user,
-    get_db,
+    get_category_totals,
+    get_expense_stats,
+    get_recent_expenses,
     get_user_by_email,
+    get_user_by_id,
     init_db,
     seed_db,
 )
 
 app = Flask(__name__)
+
+# Sessions are signed with this key; without one Flask hands out a
+# NullSession and every write to session raises. The default is for local
+# development only and is overridden from the environment anywhere else.
+app.secret_key = os.environ.get("SECRET_KEY", "dev-only-change-before-deploy")
 
 
 # ------------------------------------------------------------------ #
@@ -34,6 +45,10 @@ MIN_PASSWORD_LENGTH = 8
 # paths cannot drift apart.
 EMAIL_TAKEN = "An account with that email already exists."
 
+# One message for both failures. Saying "no such account" would turn the
+# login form into a test for which emails are registered.
+INVALID_CREDENTIALS = "Invalid email or password."
+
 
 def _email_looks_valid(email):
     """A structural check, not a deliverability one.
@@ -48,6 +63,59 @@ def _email_looks_valid(email):
     if not local or "@" in domain or "." not in domain:
         return False
     return all(domain.split("."))
+
+
+
+# ------------------------------------------------------------------ #
+# Template filters                                                    #
+# ------------------------------------------------------------------ #
+
+@app.template_filter("datefmt")
+def datefmt(value, pattern="%d %b %Y"):
+    """Format a stored date for display.
+
+    Dates are TEXT in SQLite: spent_on is "YYYY-MM-DD" and created_at is
+    "YYYY-MM-DD HH:MM:SS", so the first ten characters are the date in
+    both cases.
+    """
+    return datetime.strptime(str(value)[:10], "%Y-%m-%d").strftime(pattern)
+
+
+@app.template_filter("initials")
+def initials(name):
+    """One or two letters for the avatar. Never more, whatever the name."""
+    parts = (name or "").split()
+    if not parts:
+        return "?"
+    if len(parts) == 1:
+        return parts[0][:1].upper()
+    return (parts[0][:1] + parts[-1][:1]).upper()
+
+
+# ------------------------------------------------------------------ #
+# Profile page data                                                   #
+# ------------------------------------------------------------------ #
+
+def _with_bar_widths(rows):
+    """Add each category's bar length to its row, as a class suffix.
+
+    The length is a share of the largest category rounded to the nearest
+    5, matching the .cat-bar--w0 … .cat-bar--w100 rules in style.css. It
+    is a class rather than an inline style because the spec forbids
+    those, which is also why the number has to exist before the template
+    runs — a filter could not see the whole list to find the largest.
+
+    sqlite3.Row is immutable, so these come back as plain dicts. The
+    largest total is never zero: amount is CHECK (amount > 0), so every
+    category present has a positive sum.
+    """
+    if not rows:
+        return []
+    largest = max(row["total"] for row in rows)
+    return [
+        dict(row, width=round(row["total"] / largest * 20) * 5)
+        for row in rows
+    ]
 
 
 # ------------------------------------------------------------------ #
@@ -95,9 +163,32 @@ def register():
     return render_template("register.html", error=error, name=name, email=email)
 
 
-@app.route("/login")
+@app.route("/login", methods=["GET", "POST"])
 def login():
-    return render_template("login.html")
+    if request.method == "GET":
+        return render_template("login.html")
+
+    email = request.form.get("email", "").strip().lower()
+    password = request.form.get("password", "")
+
+    user = get_user_by_email(email)
+    # Both conditions produce the same message, so an unknown email and a
+    # wrong password are indistinguishable from the outside.
+    if user is None or not check_password_hash(user["password_hash"], password):
+        return render_template("login.html", error=INVALID_CREDENTIALS, email=email)
+
+    # Start from an empty session, so nothing a previous visitor left in
+    # this browser survives into the new login.
+    session.clear()
+    session["user_id"] = user["id"]
+    session["user_name"] = user["name"]
+    return redirect(url_for("landing"))
+
+
+@app.route("/logout")
+def logout():
+    session.clear()
+    return redirect(url_for("landing"))
 
 
 @app.route("/terms")
@@ -110,19 +201,42 @@ def privacy():
     return render_template("privacy.html")
 
 
+@app.route("/profile")
+def profile():
+    user_id = session.get("user_id")
+    if not user_id:
+        return redirect(url_for("login"))
+
+    user = get_user_by_id(user_id)
+    if user is None:
+        # The account behind this cookie is gone — a deleted user, or a
+        # session left over from another database. Clearing it stops the
+        # navbar greeting someone who no longer exists and stops datefmt
+        # raising on a created_at that was never read.
+        session.clear()
+        return redirect(url_for("login"))
+
+    totals = get_category_totals(user["id"])
+    stats = get_expense_stats(user["id"])
+
+    return render_template(
+        "profile.html",
+        user=user,
+        stats={
+            "total_spent": stats["total_spent"],
+            "transaction_count": stats["transaction_count"],
+            # The largest category is the first row of the breakdown, so
+            # the stat card can never disagree with the longest bar.
+            "top_category": totals[0]["category"] if totals else None,
+        },
+        transactions=get_recent_expenses(user["id"]),
+        categories=_with_bar_widths(totals),
+    )
+
+
 # ------------------------------------------------------------------ #
 # Placeholder routes — students will implement these                  #
 # ------------------------------------------------------------------ #
-
-@app.route("/logout")
-def logout():
-    return "Logout — coming in Step 3"
-
-
-@app.route("/profile")
-def profile():
-    return "Profile page — coming in Step 4"
-
 
 @app.route("/expenses/add")
 def add_expense():

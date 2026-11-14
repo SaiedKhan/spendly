@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+
+{% block title %}Profile — Spendly{% endblock %}
+
+{% block content %}
+
+<section class="profile-section">
+    <div class="profile-container">
+
+        {# 1. User info card #}
+        <div class="profile-card">
+            <div class="profile-avatar">{{ user.name|initials }}</div>
+            <div class="profile-identity">
+                <h1 class="profile-name">{{ user.name }}</h1>
+                <p class="profile-email">{{ user.email }}</p>
+            </div>
+            <div class="profile-since">
+                <span class="profile-since-label">Member since</span>
+                <span class="profile-since-value">{{ user.created_at|datefmt('%B %Y') }}</span>
+            </div>
+        </div>
+
+        {# 2. Summary stats #}
+        <div class="stat-row">
+            <div class="stat-card">
+                <span class="stat-label">Total spent</span>
+                <span class="stat-value">₹{{ '%.2f'|format(stats.total_spent) }}</span>
+            </div>
+            <div class="stat-card">
+                <span class="stat-label">Transactions</span>
+                <span class="stat-value">{{ stats.transaction_count }}</span>
+            </div>
+            <div class="stat-card">
+                <span class="stat-label">Top category</span>
+                <span class="stat-value">{{ stats.top_category or '—' }}</span>
+            </div>
+        </div>
+
+        <div class="profile-panels">
+
+            {# 3. Transaction history #}
+            <div class="panel">
+                <div class="panel-header">
+                    <h2 class="panel-title">Recent transactions</h2>
+                    <span class="panel-note">{{ transactions|length }} shown</span>
+                </div>
+                <div class="txn-scroll">
+                    <table class="txn-table">
+                        <thead>
+                            <tr>
+                                <th>Date</th>
+                                <th>Description</th>
+                                <th>Category</th>
+                                <th class="txn-right">Amount</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for txn in transactions %}
+                            <tr>
+                                <td class="txn-date">{{ txn.spent_on|datefmt }}</td>
+                                <td class="txn-desc">{{ txn.description }}</td>
+                                <td>
+                                    <span class="badge badge--{{ txn.category|lower }}">{{ txn.category }}</span>
+                                </td>
+                                <td class="txn-right txn-amount">₹{{ '%.2f'|format(txn.amount) }}</td>
+                            </tr>
+                            {% else %}
+                            <tr>
+                                <td class="txn-desc" colspan="4">No expenses yet.</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            {# 4. Category breakdown #}
+            <div class="panel">
+                <div class="panel-header">
+                    <h2 class="panel-title">By category</h2>
+                    <span class="panel-note">All time</span>
+                </div>
+                <div class="cat-list">
+                    {% for cat in categories %}
+                    <div class="cat-row">
+                        <span class="cat-name">{{ cat.category }}</span>
+                        <div class="cat-track">
+                            <div class="cat-bar cat-bar--{{ cat.category|lower }} cat-bar--w{{ cat.width }}"></div>
+                        </div>
+                        <span class="cat-total">₹{{ '%.2f'|format(cat.total) }}</span>
+                    </div>
+                    {% else %}
+                    <p class="cat-name">Nothing to break down yet.</p>
+                    {% endfor %}
+                </div>
+            </div>
+
+        </div>
+
+    </div>
+</section>
+
+{% endblock %}
