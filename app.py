@@ -7,8 +7,11 @@ from werkzeug.security import check_password_hash
 
 from database.db import (
     create_user,
-    get_db,
+    get_category_totals,
+    get_expense_stats,
+    get_recent_expenses,
     get_user_by_email,
+    get_user_by_id,
     init_db,
     seed_db,
 )
@@ -90,67 +93,29 @@ def initials(name):
 
 
 # ------------------------------------------------------------------ #
-# Profile page data — hardcoded for Step 4                            #
+# Profile page data                                                   #
 # ------------------------------------------------------------------ #
 
-# Step 5 replaces every constant below with a query. The keys are the
-# column names those queries will return, so only the data source
-# changes then — profile.html stays exactly as it is:
-#
-#   transactions  SELECT e.spent_on, e.description, c.name AS category,
-#                        e.amount
-#                   FROM expenses e
-#                   JOIN categories c ON c.id = e.category_id
-#                  WHERE e.user_id = ? ORDER BY e.spent_on DESC
-#
-#   categories    SELECT c.name AS category, SUM(e.amount) AS total ...
-#
-# The figures mirror SAMPLE_EXPENSES in database/db.py, so the page looks
-# the same before and after the swap and any visual change is a real bug.
+def _with_bar_widths(rows):
+    """Add each category's bar length to its row, as a class suffix.
 
-PROFILE_USER = {
-    "name": "Demo User",
-    "email": "demo@spendly.com",
-    "created_at": "2026-03-18",
-}
+    The length is a share of the largest category rounded to the nearest
+    5, matching the .cat-bar--w0 … .cat-bar--w100 rules in style.css. It
+    is a class rather than an inline style because the spec forbids
+    those, which is also why the number has to exist before the template
+    runs — a filter could not see the whole list to find the largest.
 
-PROFILE_STATS = {
-    "total_spent": 389.69,
-    "transaction_count": 8,
-    "top_category": "Shopping",
-}
-
-PROFILE_TRANSACTIONS = [
-    {"spent_on": "2026-11-13", "description": "Gift for a friend",
-     "category": "Other", "amount": 25.00},
-    {"spent_on": "2026-11-11", "description": "New running shoes",
-     "category": "Shopping", "amount": 120.00},
-    {"spent_on": "2026-11-10", "description": "Streaming subscription",
-     "category": "Entertainment", "amount": 15.99},
-    {"spent_on": "2026-11-08", "description": "Pharmacy",
-     "category": "Health", "amount": 30.00},
-    {"spent_on": "2026-11-06", "description": "Electricity bill",
-     "category": "Bills", "amount": 62.30},
-    {"spent_on": "2026-11-04", "description": "Monthly metro pass",
-     "category": "Transport", "amount": 45.00},
-    {"spent_on": "2026-11-03", "description": "Weekly groceries",
-     "category": "Food", "amount": 78.90},
-    {"spent_on": "2026-11-01", "description": "Lunch at the cafe",
-     "category": "Food", "amount": 12.50},
-]
-
-# `width` is the bar length as a share of the largest category, rounded
-# to the nearest 5. It is a class suffix rather than a style attribute,
-# because the spec forbids inline styles.
-PROFILE_CATEGORIES = [
-    {"category": "Shopping",      "total": 120.00, "width": 100},
-    {"category": "Food",          "total": 91.40,  "width": 75},
-    {"category": "Bills",         "total": 62.30,  "width": 50},
-    {"category": "Transport",     "total": 45.00,  "width": 40},
-    {"category": "Health",        "total": 30.00,  "width": 25},
-    {"category": "Other",         "total": 25.00,  "width": 20},
-    {"category": "Entertainment", "total": 15.99,  "width": 15},
-]
+    sqlite3.Row is immutable, so these come back as plain dicts. The
+    largest total is never zero: amount is CHECK (amount > 0), so every
+    category present has a positive sum.
+    """
+    if not rows:
+        return []
+    largest = max(row["total"] for row in rows)
+    return [
+        dict(row, width=round(row["total"] / largest * 20) * 5)
+        for row in rows
+    ]
 
 
 # ------------------------------------------------------------------ #
@@ -238,15 +203,34 @@ def privacy():
 
 @app.route("/profile")
 def profile():
-    if not session.get("user_id"):
+    user_id = session.get("user_id")
+    if not user_id:
         return redirect(url_for("login"))
+
+    user = get_user_by_id(user_id)
+    if user is None:
+        # The account behind this cookie is gone — a deleted user, or a
+        # session left over from another database. Clearing it stops the
+        # navbar greeting someone who no longer exists and stops datefmt
+        # raising on a created_at that was never read.
+        session.clear()
+        return redirect(url_for("login"))
+
+    totals = get_category_totals(user["id"])
+    stats = get_expense_stats(user["id"])
 
     return render_template(
         "profile.html",
-        user=PROFILE_USER,
-        stats=PROFILE_STATS,
-        transactions=PROFILE_TRANSACTIONS,
-        categories=PROFILE_CATEGORIES,
+        user=user,
+        stats={
+            "total_spent": stats["total_spent"],
+            "transaction_count": stats["transaction_count"],
+            # The largest category is the first row of the breakdown, so
+            # the stat card can never disagree with the longest bar.
+            "top_category": totals[0]["category"] if totals else None,
+        },
+        transactions=get_recent_expenses(user["id"]),
+        categories=_with_bar_widths(totals),
     )
 
 

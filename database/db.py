@@ -1,10 +1,14 @@
 """SQLite helpers for Spendly.
 
-get_db()             — a connection with row_factory and foreign keys enabled
-init_db()            — creates all tables
-seed_db()            — inserts sample data for development
-get_user_by_email()  — one account, or None
-create_user()        — hashes the password and inserts an account
+get_db()               — a connection with row_factory and foreign keys enabled
+init_db()              — creates all tables
+seed_db()              — inserts sample data for development
+get_user_by_email()    — one account, or None
+get_user_by_id()       — one account by id, or None
+create_user()          — hashes the password and inserts an account
+get_recent_expenses()  — one user's latest expenses, newest first
+get_category_totals()  — one user's spend per category, largest first
+get_expense_stats()    — total spent and transaction count for one user
 """
 
 import os
@@ -195,6 +199,23 @@ def get_user_by_email(email):
         conn.close()
 
 
+def get_user_by_id(user_id):
+    """Return the account with this id as a Row, or None.
+
+    Selects explicit columns rather than *: the only caller hands this
+    row straight to a template, and password_hash has no business in a
+    template context.
+    """
+    conn = get_db()
+    try:
+        return conn.execute(
+            "SELECT id, name, email, created_at FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+    finally:
+        conn.close()
+
+
 def create_user(name, email, password):
     """Insert an account with a hashed password and return its id.
 
@@ -211,6 +232,85 @@ def create_user(name, email, password):
                 (name.strip(), _normalise_email(email),
                  generate_password_hash(password)),
             ).lastrowid
+    finally:
+        conn.close()
+
+
+# ------------------------------------------------------------------ #
+# Expense queries                                                     #
+# ------------------------------------------------------------------ #
+
+def get_recent_expenses(user_id, limit=10):
+    """Return one user's latest expenses as Rows, newest first.
+
+    The column names are profile.html's contract: spent_on, description,
+    category, amount. Ties on spent_on break by id so the order is stable
+    under the LIMIT — _spread_dates() gives every expense the same date on
+    the first of a month. description is nullable, and COALESCE stops a
+    missing one rendering as the literal string "None".
+    """
+    conn = get_db()
+    try:
+        return conn.execute(
+            """SELECT e.spent_on,
+                      COALESCE(e.description, '') AS description,
+                      c.name                      AS category,
+                      e.amount
+                 FROM expenses e
+                 JOIN categories c ON c.id = e.category_id
+                WHERE e.user_id = ?
+                ORDER BY e.spent_on DESC, e.id DESC
+                LIMIT ?""",
+            (user_id, limit),
+        ).fetchall()
+    finally:
+        conn.close()
+
+
+def get_category_totals(user_id):
+    """Return one user's spend per category as Rows, largest first.
+
+    Only categories the user has actually spent in appear; an unused one
+    would render as a zero-length bar and read as a bug. Ties break on
+    name so the bar order never shuffles between requests.
+    """
+    conn = get_db()
+    try:
+        return conn.execute(
+            """SELECT c.name        AS category,
+                      SUM(e.amount) AS total
+                 FROM expenses e
+                 JOIN categories c ON c.id = e.category_id
+                WHERE e.user_id = ?
+                GROUP BY c.id
+                ORDER BY total DESC, c.name""",
+            (user_id,),
+        ).fetchall()
+    finally:
+        conn.close()
+
+
+def get_expense_stats(user_id):
+    """Return one user's total spent and transaction count as a Row.
+
+    COALESCE is what keeps a user with no expenses off an error page:
+    SUM() over no rows is NULL, and the template formats total_spent with
+    '%.2f'. COUNT is already 0, and a bare aggregate always returns
+    exactly one row, so this never returns None.
+
+    The count is every expense the user has, not the handful
+    get_recent_expenses() shows, so the two deliberately disagree once a
+    user passes the display limit.
+    """
+    conn = get_db()
+    try:
+        return conn.execute(
+            """SELECT COALESCE(SUM(amount), 0.0) AS total_spent,
+                      COUNT(*)                   AS transaction_count
+                 FROM expenses
+                WHERE user_id = ?""",
+            (user_id,),
+        ).fetchone()
     finally:
         conn.close()
 

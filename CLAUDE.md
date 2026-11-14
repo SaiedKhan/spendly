@@ -57,7 +57,7 @@ disables `ON DELETE CASCADE`.
 | 02 | Registration | `02-registration.md` | **Complete** |
 | 03 | Login and logout | `03-login-and-logout.md` | **Complete** |
 | 04 | Profile page (hardcoded UI) | `04-profile-page.md` | **Complete** |
-| 05 | Wire the profile page to real queries | — | Not started |
+| 05 | Wire the profile page to real queries | `05-profile-queries.md` | **Complete** |
 | 06 | Unassigned | — | Unknown — no spec or stub names this step |
 | 07 | Add expense | — | Stub: `/expenses/add` |
 | 08 | Edit expense | — | Stub: `/expenses/<int:id>/edit` |
@@ -78,6 +78,13 @@ Placeholder routes live in their own commented section at the bottom of
   with `check_password_hash`. Plaintext never leaves the function that hashes it.
 - Emails normalised with `_normalise_email` (trim + lowercase) before storing or
   looking up — SQLite's UNIQUE is case-sensitive.
+- Query functions return `sqlite3.Row` (or a list of them) and nothing else. A
+  display-only field like the category bar's `width` is added by the view, not
+  the query — `Row` is immutable, so the view builds dicts.
+- Every expense query filters on `user_id`. Order by a unique tiebreaker as well
+  as the sort column: `_spread_dates()` gives every seeded expense the same date
+  on the first of a month, so `ORDER BY spent_on DESC` alone is
+  non-deterministic under a `LIMIT`.
 
 ### Routes
 - Validate on the server even when HTML attributes already validate on the

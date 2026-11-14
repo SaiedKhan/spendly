@@ -32,7 +32,7 @@
             </div>
             <div class="stat-card">
                 <span class="stat-label">Top category</span>
-                <span class="stat-value">{{ stats.top_category }}</span>
+                <span class="stat-value">{{ stats.top_category or '—' }}</span>
             </div>
         </div>
 
@@ -64,6 +64,10 @@
                                 </td>
                                 <td class="txn-right txn-amount">₹{{ '%.2f'|format(txn.amount) }}</td>
                             </tr>
+                            {% else %}
+                            <tr>
+                                <td class="txn-desc" colspan="4">No expenses yet.</td>
+                            </tr>
                             {% endfor %}
                         </tbody>
                     </table>
@@ -74,7 +78,7 @@
             <div class="panel">
                 <div class="panel-header">
                     <h2 class="panel-title">By category</h2>
-                    <span class="panel-note">This month</span>
+                    <span class="panel-note">All time</span>
                 </div>
                 <div class="cat-list">
                     {% for cat in categories %}
@@ -85,6 +89,8 @@
                         </div>
                         <span class="cat-total">₹{{ '%.2f'|format(cat.total) }}</span>
                     </div>
+                    {% else %}
+                    <p class="cat-name">Nothing to break down yet.</p>
                     {% endfor %}
                 </div>
             </div>
