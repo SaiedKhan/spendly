@@ -9,6 +9,10 @@ create_user()          — hashes the password and inserts an account
 get_recent_expenses()  — one user's latest expenses, newest first
 get_category_totals()  — one user's spend per category, largest first
 get_expense_stats()    — total spent and transaction count for one user
+
+The three expense queries all take an optional inclusive `start` / `end`
+date range. Leaving both out reads every expense the user has, which is
+what the profile page does when no filter is applied.
 """
 
 import os
@@ -240,7 +244,34 @@ def create_user(name, email, password):
 # Expense queries                                                     #
 # ------------------------------------------------------------------ #
 
-def get_recent_expenses(user_id, limit=10):
+def _date_range_sql(start, end):
+    """Return an extra WHERE fragment for an optional date range, and its
+    parameters.
+
+    Both bounds are optional and inclusive; omitting one leaves that side
+    open-ended. The fragment is assembled only from fixed literals holding
+    `?` placeholders — the dates themselves travel in the returned tuple
+    and never reach the SQL text, so a bound is a value and can never be
+    syntax.
+
+    Comparing spent_on with >= and <= works because it is stored as ISO
+    "YYYY-MM-DD" TEXT, and ISO dates sort lexicographically: the string
+    order and the date order are the same order.
+
+    Every caller qualifies its expenses table as `e`, so the fragment can
+    name `e.spent_on` and drop straight into any of them.
+    """
+    sql, params = "", []
+    if start:
+        sql += " AND e.spent_on >= ?"
+        params.append(start)
+    if end:
+        sql += " AND e.spent_on <= ?"
+        params.append(end)
+    return sql, tuple(params)
+
+
+def get_recent_expenses(user_id, limit=10, start=None, end=None):
     """Return one user's latest expenses as Rows, newest first.
 
     The column names are profile.html's contract: spent_on, description,
@@ -248,7 +279,12 @@ def get_recent_expenses(user_id, limit=10):
     under the LIMIT — _spread_dates() gives every expense the same date on
     the first of a month. description is nullable, and COALESCE stops a
     missing one rendering as the literal string "None".
+
+    `limit` caps the rows returned, so a filtered range holding more than
+    `limit` expenses still shows only the newest ones. The count on the
+    profile page comes from get_expense_stats(), which does not cap.
     """
+    date_sql, date_params = _date_range_sql(start, end)
     conn = get_db()
     try:
         return conn.execute(
@@ -258,22 +294,27 @@ def get_recent_expenses(user_id, limit=10):
                       e.amount
                  FROM expenses e
                  JOIN categories c ON c.id = e.category_id
-                WHERE e.user_id = ?
+                WHERE e.user_id = ?""" + date_sql + """
                 ORDER BY e.spent_on DESC, e.id DESC
                 LIMIT ?""",
-            (user_id, limit),
+            (user_id, *date_params, limit),
         ).fetchall()
     finally:
         conn.close()
 
 
-def get_category_totals(user_id):
+def get_category_totals(user_id, start=None, end=None):
     """Return one user's spend per category as Rows, largest first.
 
     Only categories the user has actually spent in appear; an unused one
     would render as a zero-length bar and read as a bug. Ties break on
     name so the bar order never shuffles between requests.
+
+    Under a date range this means a category the user has spent in before,
+    but not inside the range, drops out of the breakdown entirely rather
+    than appearing at zero.
     """
+    date_sql, date_params = _date_range_sql(start, end)
     conn = get_db()
     try:
         return conn.execute(
@@ -281,35 +322,40 @@ def get_category_totals(user_id):
                       SUM(e.amount) AS total
                  FROM expenses e
                  JOIN categories c ON c.id = e.category_id
-                WHERE e.user_id = ?
+                WHERE e.user_id = ?""" + date_sql + """
                 GROUP BY c.id
                 ORDER BY total DESC, c.name""",
-            (user_id,),
+            (user_id, *date_params),
         ).fetchall()
     finally:
         conn.close()
 
 
-def get_expense_stats(user_id):
+def get_expense_stats(user_id, start=None, end=None):
     """Return one user's total spent and transaction count as a Row.
 
     COALESCE is what keeps a user with no expenses off an error page:
     SUM() over no rows is NULL, and the template formats total_spent with
     '%.2f'. COUNT is already 0, and a bare aggregate always returns
-    exactly one row, so this never returns None.
+    exactly one row, so this never returns None. An empty date range goes
+    down the same path and reports 0.0 and 0 rather than raising.
 
-    The count is every expense the user has, not the handful
+    The count is every expense in the range, not the handful
     get_recent_expenses() shows, so the two deliberately disagree once a
-    user passes the display limit.
+    range passes the display limit.
+
+    The table is aliased `e` only so _date_range_sql()'s fragment fits
+    here unchanged, the same way it fits the other two queries.
     """
+    date_sql, date_params = _date_range_sql(start, end)
     conn = get_db()
     try:
         return conn.execute(
-            """SELECT COALESCE(SUM(amount), 0.0) AS total_spent,
-                      COUNT(*)                   AS transaction_count
-                 FROM expenses
-                WHERE user_id = ?""",
-            (user_id,),
+            """SELECT COALESCE(SUM(e.amount), 0.0) AS total_spent,
+                      COUNT(*)                     AS transaction_count
+                 FROM expenses e
+                WHERE e.user_id = ?""" + date_sql,
+            (user_id, *date_params),
         ).fetchone()
     finally:
         conn.close()

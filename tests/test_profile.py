@@ -155,6 +155,13 @@ def rendered_dates(page):
     return re.findall(r'<td class="txn-date">(.*?)</td>', page)
 
 
+def member_since(page):
+    """The rendered "Member since" value, on its own."""
+    match = re.search(r'<span class="profile-since-value">(.*?)</span>', page)
+    assert match, "no member-since value on the page"
+    return match.group(1)
+
+
 def rendered_widths(page):
     return [int(w) for w in re.findall(r"cat-bar--w(\d+)", page)]
 
@@ -236,12 +243,18 @@ def test_member_since_is_formatted_not_raw(client):
     created_at is CURRENT_TIMESTAMP, which is UTC, while date.today() is
     local — deriving the expected month from the clock would go flaky for
     hours either side of a month boundary.
+
+    Scoped to the one span rather than the whole document: since Step 7 the
+    page carries ISO dates on purpose, in the filter's preset links and in
+    its type="date" inputs, both of which are defined to take YYYY-MM-DD.
+    What this test is about is the value on display, so that is what it
+    looks at.
     """
     page = page_for(client)
     raw = created_at_for(DEMO_EMAIL)
     pretty = datetime.strptime(raw[:10], "%Y-%m-%d").strftime("%B %Y")
-    assert pretty in page
-    assert raw[:10] not in page
+    assert pretty in member_since(page)
+    assert raw[:10] not in member_since(page)
 
 
 def test_the_password_hash_never_reaches_the_page(client):
@@ -285,12 +298,17 @@ def test_transaction_dates_are_formatted_not_raw(client):
 
     _spread_dates() anchors the seed to the day it ran, so any date
     written down here would only pass on one day of the month.
+
+    Scoped to the table cells rather than the whole document, for the same
+    reason as test_member_since_is_formatted_not_raw: since Step 7 the
+    filter's preset links and date inputs carry ISO dates by design.
     """
     page = page_for(client)
     raw = max(row["spent_on"] for row in raw_expenses(DEMO_EMAIL))
     pretty = datetime.strptime(raw, "%Y-%m-%d").strftime("%d %b %Y")
-    assert pretty in page
-    assert raw not in page
+    cells = rendered_dates(page)
+    assert pretty in cells
+    assert raw not in cells
 
 
 def test_transactions_are_newest_first(client):
