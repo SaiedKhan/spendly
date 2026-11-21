@@ -36,9 +36,34 @@
             </div>
         </div>
 
+        {# 3. Date filter #}
+        {% if error %}
+        <p class="filter-error">{{ error }}</p>
+        {% endif %}
+
+        <div class="filter-bar">
+            <div class="filter-presets">
+                {% for preset in presets %}
+                <a class="filter-preset {{ 'filter-preset--on' if preset.active }}"
+                   href="{{ preset.href }}">{{ preset.label }}</a>
+                {% endfor %}
+            </div>
+            {# GET, not POST: nothing is written, and a filtered page has to
+               stay bookmarkable and safe to refresh. #}
+            <form class="filter-form" method="get" action="{{ url_for('profile') }}">
+                <label class="filter-label" for="filter-from">From</label>
+                <input class="filter-input" type="date" id="filter-from"
+                       name="from" value="{{ submitted.start }}">
+                <label class="filter-label" for="filter-to">To</label>
+                <input class="filter-input" type="date" id="filter-to"
+                       name="to" value="{{ submitted.end }}">
+                <button class="filter-apply" type="submit">Apply</button>
+            </form>
+        </div>
+
         <div class="profile-panels">
 
-            {# 3. Transaction history #}
+            {# 4. Transaction history #}
             <div class="panel">
                 <div class="panel-header">
                     <h2 class="panel-title">Recent transactions</h2>
@@ -66,7 +91,9 @@
                             </tr>
                             {% else %}
                             <tr>
-                                <td class="txn-desc" colspan="4">No expenses yet.</td>
+                                <td class="txn-desc" colspan="4">
+                                    {{ "No expenses in this range." if filtered else "No expenses yet." }}
+                                </td>
                             </tr>
                             {% endfor %}
                         </tbody>
@@ -74,11 +101,13 @@
                 </div>
             </div>
 
-            {# 4. Category breakdown #}
+            {# 5. Category breakdown #}
             <div class="panel">
                 <div class="panel-header">
                     <h2 class="panel-title">By category</h2>
-                    <span class="panel-note">All time</span>
+                    {# The window the totals were actually computed over,
+                       so the panel can never claim one it did not use. #}
+                    <span class="panel-note">{{ range_label }}</span>
                 </div>
                 <div class="cat-list">
                     {% for cat in categories %}
@@ -90,7 +119,9 @@
                         <span class="cat-total">₹{{ '%.2f'|format(cat.total) }}</span>
                     </div>
                     {% else %}
-                    <p class="cat-name">Nothing to break down yet.</p>
+                    <p class="cat-name">
+                        {{ "Nothing in this range to break down." if filtered else "Nothing to break down yet." }}
+                    </p>
                     {% endfor %}
                 </div>
             </div>

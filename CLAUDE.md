@@ -23,7 +23,8 @@ templates/              base.html + one template per page
 static/css/style.css    all shared styling; :root holds every design token
 static/css/landing.css  landing-page-only styling
 conftest.py             at the ROOT, not in tests/ — see its docstring for why
-tests/                  test_db.py, test_register.py, test_login.py, test_profile.py
+tests/                  test_db.py, test_register.py, test_login.py,
+                        test_profile.py, test_date_filter.py
 .claude/specs/          one spec per roadmap step
 spendly.db              gitignored; recreated on boot
 ```
@@ -58,10 +59,11 @@ disables `ON DELETE CASCADE`.
 | 03 | Login and logout | `03-login-and-logout.md` | **Complete** |
 | 04 | Profile page (hardcoded UI) | `04-profile-page.md` | **Complete** |
 | 05 | Wire the profile page to real queries | `05-profile-queries.md` | **Complete** |
-| 06 | Unassigned | — | Unknown — no spec or stub names this step |
-| 07 | Add expense | — | Stub: `/expenses/add` |
-| 08 | Edit expense | — | Stub: `/expenses/<int:id>/edit` |
-| 09 | Delete expense | — | Stub: `/expenses/<int:id>/delete` |
+| 06 | Backend routes for the profile page | `06-profile-routes.md` | **Complete** |
+| 07 | Date filter for the profile page | `07-date-filter-profile-page.md` | **Complete** |
+| 08 | Add expense | — | Stub: `/expenses/add` |
+| 09 | Edit expense | — | Stub: `/expenses/<int:id>/edit` |
+| 10 | Delete expense | — | Stub: `/expenses/<int:id>/delete` |
 
 Placeholder routes live in their own commented section at the bottom of
 `app.py`; move a route up into the Routes section when you implement it.
@@ -85,6 +87,13 @@ Placeholder routes live in their own commented section at the bottom of
   as the sort column: `_spread_dates()` gives every seeded expense the same date
   on the first of a month, so `ORDER BY spent_on DESC` alone is
   non-deterministic under a `LIMIT`.
+- The three expense queries take an optional inclusive `start` / `end` range,
+  whose `WHERE` fragment comes from `_date_range_sql()`. That fragment is the
+  one place SQL is concatenated, and it holds only fixed literals and `?`
+  placeholders — the dates travel in the parameter tuple. A new expense query
+  that needs a range reuses this helper and aliases its table `e`; it does not
+  build its own fragment. The range is always an extra condition on top of
+  `WHERE user_id = ?`, never a replacement for it.
 
 ### Routes
 - Validate on the server even when HTML attributes already validate on the

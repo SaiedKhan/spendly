@@ -1,6 +1,6 @@
 import os
 import sqlite3
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
 from flask import Flask, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash
@@ -48,6 +48,15 @@ EMAIL_TAKEN = "An account with that email already exists."
 # One message for both failures. Saying "no such account" would turn the
 # login form into a test for which emails are registered.
 INVALID_CREDENTIALS = "Invalid email or password."
+
+# How ?from= and ?to= arrive, and how spent_on is stored.
+DATE_FORMAT = "%Y-%m-%d"
+
+INVALID_DATE = "Please enter dates as YYYY-MM-DD."
+
+# An empty table would read as "you spent nothing" rather than "you asked
+# for nothing", so a reversed range is an error and not a result.
+BACKWARDS_RANGE = "The start date must come before the end date."
 
 
 def _email_looks_valid(email):
@@ -115,6 +124,103 @@ def _with_bar_widths(rows):
     return [
         dict(row, width=round(row["total"] / largest * 20) * 5)
         for row in rows
+    ]
+
+
+# ------------------------------------------------------------------ #
+# Profile date filter                                                 #
+# ------------------------------------------------------------------ #
+
+def _parse_date_range(args):
+    """Resolve ?from= and ?to= into two dates. Returns (start, end, error).
+
+    Either bound may be None, which leaves that side open-ended; both None
+    is the unfiltered page. On any failure both bounds come back None, so
+    the page falls back to all-time figures rather than showing a window
+    nobody asked for.
+
+    Validation is a parse rather than a pattern match: strptime consults
+    the calendar, so it rejects 2026-02-30, which a regex shaped like
+    \\d{4}-\\d{2}-\\d{2} would wave through. type="date" screens a browser;
+    this screens everything that is not one.
+    """
+    bounds = []
+    for field in ("from", "to"):
+        raw = args.get(field, "").strip()
+        if not raw:
+            bounds.append(None)
+            continue
+        try:
+            bounds.append(datetime.strptime(raw, DATE_FORMAT).date())
+        except ValueError:
+            return None, None, INVALID_DATE
+
+    start, end = bounds
+    # First failure wins, as in register(): one error, one message.
+    if start and end and start > end:
+        return None, None, BACKWARDS_RANGE
+    return start, end, None
+
+
+def _range_label(start, end):
+    """Name the active window, for the panel that reports on it.
+
+    Built here rather than in a filter because the shape depends on which
+    bounds are present, and because the label and the queries have to come
+    from one resolved range — a label assembled separately in the template
+    could drift from the figures beneath it.
+
+    The year is dropped from the start of a same-year range to keep this
+    short: it lands in .panel-note, which is uppercased and nowrap.
+    """
+    if start is None and end is None:
+        return "All time"
+    if end is None:
+        return "Since " + start.strftime("%d %b %Y")
+    if start is None:
+        return "Up to " + end.strftime("%d %b %Y")
+    opening = "%d %b" if start.year == end.year else "%d %b %Y"
+    return start.strftime(opening) + " – " + end.strftime("%d %b %Y")
+
+
+def _preset_args(start, end):
+    """The query string for one preset, as url_for keyword arguments.
+
+    A dict rather than keyword arguments written out at the call site
+    because `from` is a reserved word in both Python and Jinja, so
+    url_for(..., from=x) cannot be written in either. Building the href in
+    the view is what keeps it a url_for() call at all.
+    """
+    if start is None and end is None:
+        return {}
+    return {"from": start.isoformat(), "to": end.isoformat()}
+
+
+def _presets(start, end, error=None):
+    """The four one-click ranges, with the active one marked.
+
+    Every range is measured from today rather than written down, so they
+    stay correct tomorrow. "Last 30 days" counts back 29 days because both
+    bounds are inclusive, which makes the span 30 days and not 31.
+
+    Nothing is marked while an error stands. A rejected range falls back to
+    all-time figures, but highlighting "All time" would claim the visitor
+    picked it — the error message is what explains the page instead.
+    """
+    today = date.today()
+    ranges = (
+        ("Month to date", today.replace(day=1), today),
+        ("Last 30 days", today - timedelta(days=29), today),
+        ("This year", today.replace(month=1, day=1), today),
+        ("All time", None, None),
+    )
+    return [
+        {
+            "label": label,
+            "href": url_for("profile", **_preset_args(from_date, to_date)),
+            "active": error is None and (from_date, to_date) == (start, end),
+        }
+        for label, from_date, to_date in ranges
     ]
 
 
@@ -216,12 +322,24 @@ def profile():
         session.clear()
         return redirect(url_for("login"))
 
-    totals = get_category_totals(user["id"])
-    stats = get_expense_stats(user["id"])
+    start, end, error = _parse_date_range(request.args)
+
+    # One resolved range feeds all three queries and the label, so a stat
+    # card can never disagree with the window the panel claims. The data
+    # layer compares against stored ISO text, so the dates go in as ISO
+    # strings.
+    date_range = {
+        "start": start.isoformat() if start else None,
+        "end": end.isoformat() if end else None,
+    }
+
+    totals = get_category_totals(user["id"], **date_range)
+    stats = get_expense_stats(user["id"], **date_range)
 
     return render_template(
         "profile.html",
         user=user,
+        error=error,
         stats={
             "total_spent": stats["total_spent"],
             "transaction_count": stats["transaction_count"],
@@ -229,8 +347,20 @@ def profile():
             # the stat card can never disagree with the longest bar.
             "top_category": totals[0]["category"] if totals else None,
         },
-        transactions=get_recent_expenses(user["id"]),
+        transactions=get_recent_expenses(user["id"], **date_range),
         categories=_with_bar_widths(totals),
+        presets=_presets(start, end, error),
+        range_label=_range_label(start, end),
+        # An empty range is a filter result, not an empty account, and the
+        # two need different wording.
+        filtered=start is not None or end is not None,
+        # What they typed goes back into the inputs, so a rejected range
+        # can be corrected instead of retyped. Keyed start/end, not
+        # from/to, because `from` cannot be read as an attribute in Jinja.
+        submitted={
+            "start": request.args.get("from", "").strip(),
+            "end": request.args.get("to", "").strip(),
+        },
     )
 
 
@@ -240,17 +370,17 @@ def profile():
 
 @app.route("/expenses/add")
 def add_expense():
-    return "Add expense — coming in Step 7"
+    return "Add expense — coming in Step 8"
 
 
 @app.route("/expenses/<int:id>/edit")
 def edit_expense(id):
-    return "Edit expense — coming in Step 8"
+    return "Edit expense — coming in Step 9"
 
 
 @app.route("/expenses/<int:id>/delete")
 def delete_expense(id):
-    return "Delete expense — coming in Step 9"
+    return "Delete expense — coming in Step 10"
 
 
 if __name__ == "__main__":
