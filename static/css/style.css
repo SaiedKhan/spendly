@@ -740,6 +740,30 @@ a { color: inherit; text-decoration: none; }
     white-space: nowrap;
 }
 
+/* The note and the add link travel together, so .panel-header stays a
+   two-child row and the note is not pushed into the middle of it. */
+.panel-tools {
+    display: flex;
+    align-items: baseline;
+    gap: 0.85rem;
+}
+
+.panel-action {
+    padding: 0.3rem 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    font-size: 0.8rem;
+    font-weight: 500;
+    color: var(--accent);
+    white-space: nowrap;
+    transition: background 0.2s, border-color 0.2s;
+}
+
+.panel-action:hover {
+    background: var(--accent-light);
+    border-color: var(--accent);
+}
+
 /* Transaction table */
 
 .txn-scroll { overflow-x: auto; }
@@ -877,6 +901,37 @@ a { color: inherit; text-decoration: none; }
 .cat-bar--w90  { width: 90%; }
 .cat-bar--w95  { width: 95%; }
 .cat-bar--w100 { width: 100%; }
+
+/* ------------------------------------------------------------------ */
+/* Add expense form                                                    */
+/* ------------------------------------------------------------------ */
+
+/* The same box as .form-input, for the one control that is not an
+   <input>. The native select arrow is kept deliberately: drawing one
+   would mean a data-URI SVG carrying a colour outside :root. */
+.form-select {
+    width: 100%;
+    padding: 0.6rem 0.875rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    font-family: var(--font-body);
+    font-size: 0.95rem;
+    color: var(--ink);
+    background: var(--paper);
+    outline: none;
+    transition: border-color 0.2s;
+}
+
+.form-select:focus { border-color: var(--accent); }
+
+/* Says the field may be left blank, without competing with the label. */
+.form-optional {
+    font-weight: 400;
+    font-size: 0.75rem;
+    color: var(--ink-faint);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+}
 
 /* ------------------------------------------------------------------ */
 /* Legal pages                                                         */
@@ -1060,6 +1115,11 @@ a { color: inherit; text-decoration: none; }
     }
     .profile-since { text-align: left; }
     .panel { padding: 1.25rem; }
+
+    /* The title and the add link each get as much of the row as they need,
+       rather than the link overflowing a narrow panel. */
+    .panel-header { flex-wrap: wrap; }
+    .panel-tools { flex-wrap: wrap; }
     .cat-row { grid-template-columns: 76px 1fr 64px; }
 
     /* The presets and the two date fields each get a full row, so neither
