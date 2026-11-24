@@ -9,6 +9,8 @@ create_user()          — hashes the password and inserts an account
 get_recent_expenses()  — one user's latest expenses, newest first
 get_category_totals()  — one user's spend per category, largest first
 get_expense_stats()    — total spent and transaction count for one user
+get_categories()       — every expense category, ordered by name
+create_expense()       — inserts one expense for one user
 
 The three expense queries all take an optional inclusive `start` / `end`
 date range. Leaving both out reads every expense the user has, which is
@@ -357,6 +359,52 @@ def get_expense_stats(user_id, start=None, end=None):
                 WHERE e.user_id = ?""" + date_sql,
             (user_id, *date_params),
         ).fetchone()
+    finally:
+        conn.close()
+
+
+def get_categories():
+    """Return every category as Rows, ordered by name.
+
+    Two callers, one query: the add-expense form builds its <select> from
+    this, and the route checks a submitted category_id against these ids.
+    DEFAULT_CATEGORIES lives in this module, so a second copy of the names
+    in the markup would be free to drift away from the table.
+
+    Ordered by name rather than by id, so the dropdown reads
+    alphabetically instead of in whatever order the categories were seeded.
+    """
+    conn = get_db()
+    try:
+        return conn.execute(
+            "SELECT id, name FROM categories ORDER BY name"
+        ).fetchall()
+    finally:
+        conn.close()
+
+
+def create_expense(user_id, category_id, amount, spent_on, description=None):
+    """Insert one expense and return its id.
+
+    Every value is the caller's to validate; the column constraints are
+    the backstop, not the rule. CHECK (amount > 0) and the two foreign
+    keys raise sqlite3.IntegrityError for the caller to turn into a form
+    error — which is why get_db()'s PRAGMA foreign_keys = ON matters here:
+    without it a category_id naming nothing would insert quietly.
+
+    `spent_on` arrives as an ISO "YYYY-MM-DD" string, the form the rest of
+    the module compares against, and description is None rather than "" when
+    the user left it blank. created_at is left to its column default.
+    """
+    conn = get_db()
+    try:
+        with conn:
+            return conn.execute(
+                """INSERT INTO expenses
+                       (user_id, category_id, amount, spent_on, description)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (user_id, category_id, amount, spent_on, description),
+            ).lastrowid
     finally:
         conn.close()
 

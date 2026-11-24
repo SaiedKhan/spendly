@@ -1,3 +1,4 @@
+import math
 import os
 import sqlite3
 from datetime import date, datetime, timedelta
@@ -6,7 +7,9 @@ from flask import Flask, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash
 
 from database.db import (
+    create_expense,
     create_user,
+    get_categories,
     get_category_totals,
     get_expense_stats,
     get_recent_expenses,
@@ -58,6 +61,23 @@ INVALID_DATE = "Please enter dates as YYYY-MM-DD."
 # for nothing", so a reversed range is an error and not a result.
 BACKWARDS_RANGE = "The start date must come before the end date."
 
+# One expense, not a lifetime of them. A cap keeps a slipped decimal point
+# from flattening every other category's bar to nothing on the profile page.
+MAX_AMOUNT = 1_000_000.0
+
+# Matches the maxlength the form sends, which is why the template reads this
+# constant rather than writing the number down a second time.
+MAX_DESCRIPTION_LENGTH = 120
+
+INVALID_CATEGORY = "Please choose a category from the list."
+INVALID_AMOUNT = "Please enter an amount as a number, like 12.50."
+AMOUNT_TOO_SMALL = "The amount must be more than zero."
+AMOUNT_TOO_LARGE = f"The amount must be at most {MAX_AMOUNT:,.0f}."
+FUTURE_DATE = "The date cannot be in the future."
+DESCRIPTION_TOO_LONG = (
+    f"The description must be at most {MAX_DESCRIPTION_LENGTH} characters."
+)
+
 
 def _email_looks_valid(email):
     """A structural check, not a deliverability one.
@@ -73,6 +93,57 @@ def _email_looks_valid(email):
         return False
     return all(domain.split("."))
 
+
+def _parse_amount(raw):
+    """Resolve a submitted amount into a rounded float. Returns (amount, error).
+
+    float() is more permissive than it looks: it accepts "nan" and "inf"
+    as readily as "12.50". Both have to be refused explicitly, because nan
+    compares False against everything — written the other way round, as a
+    `raw > MAX_AMOUNT` rejection, nan would fall through every guard and
+    reach a column whose CHECK (amount > 0) it also satisfies vacuously.
+
+    Rounding happens last, on a value already known to be in range, so the
+    cap is tested against what the user typed rather than against a figure
+    rounding produced.
+    """
+    try:
+        amount = float(raw)
+    except ValueError:
+        return None, INVALID_AMOUNT
+    if not math.isfinite(amount):
+        return None, INVALID_AMOUNT
+    if amount <= 0:
+        return None, AMOUNT_TOO_SMALL
+    if amount > MAX_AMOUNT:
+        return None, AMOUNT_TOO_LARGE
+    # REAL column, and the templates format with '%.2f'; storing more
+    # precision than that would show up as a total nobody can reproduce
+    # by adding up the rows.
+    return round(amount, 2), None
+
+
+def _parse_spent_on(raw):
+    """Resolve a submitted expense date into a date. Returns (date, error).
+
+    A parse rather than a pattern match, for the reason given in
+    _parse_date_range(): strptime consults the calendar, so 2026-02-30 is
+    refused where a regex shaped like \\d{4}-\\d{2}-\\d{2} would allow it.
+
+    Future dates are refused too. seed_db() anchors its dates to today for
+    the same reason: an expense you have not spent yet is not an expense,
+    and under ORDER BY spent_on DESC a future row would sit above every
+    real one at the top of the table for as long as it took to notice.
+    """
+    if not raw:
+        return None, INVALID_DATE
+    try:
+        spent_on = datetime.strptime(raw, DATE_FORMAT).date()
+    except ValueError:
+        return None, INVALID_DATE
+    if spent_on > date.today():
+        return None, FUTURE_DATE
+    return spent_on, None
 
 
 # ------------------------------------------------------------------ #
@@ -364,14 +435,108 @@ def profile():
     )
 
 
+@app.route("/expenses/add", methods=["GET", "POST"])
+def add_expense():
+    user_id = session.get("user_id")
+    if not user_id:
+        return redirect(url_for("login"))
+
+    # The same stale-cookie guard profile() uses, and it earns more here:
+    # this route writes. A POST behind a cookie for a deleted account would
+    # otherwise insert a row owned by nobody — exactly the orphan that
+    # ON DELETE CASCADE exists to prevent.
+    if get_user_by_id(user_id) is None:
+        session.clear()
+        return redirect(url_for("login"))
+
+    # Read once and used three ways: to build the dropdown, to check what
+    # came back from it, and to rebuild it on an error re-render.
+    categories = get_categories()
+    today = date.today().isoformat()
+
+    if request.method == "GET":
+        return render_template(
+            "add_expense.html",
+            categories=categories,
+            today=today,
+            max_description=MAX_DESCRIPTION_LENGTH,
+            # Today is the overwhelmingly common answer, so it is the one
+            # already filled in.
+            submitted={"category_id": "", "amount": "",
+                       "spent_on": today, "description": ""},
+        )
+
+    submitted = {
+        "category_id": request.form.get("category_id", "").strip(),
+        "amount": request.form.get("amount", "").strip(),
+        "spent_on": request.form.get("spent_on", "").strip(),
+        "description": request.form.get("description", "").strip(),
+    }
+
+    # First failure wins, as in register(): one error, one message, and the
+    # later rules never run on a value an earlier one already rejected.
+    error = None
+    amount = spent_on = category_id = None
+
+    # The dropdown is a suggestion, not a guarantee — the id is checked
+    # against the categories actually in the table. Anything else is a form
+    # error here rather than an IntegrityError traceback below.
+    try:
+        category_id = int(submitted["category_id"])
+    except ValueError:
+        error = INVALID_CATEGORY
+    else:
+        if category_id not in {row["id"] for row in categories}:
+            error = INVALID_CATEGORY
+
+    if error is None:
+        amount, error = _parse_amount(submitted["amount"])
+    if error is None:
+        spent_on, error = _parse_spent_on(submitted["spent_on"])
+    if error is None and len(submitted["description"]) > MAX_DESCRIPTION_LENGTH:
+        error = DESCRIPTION_TOO_LONG
+
+    if error is None:
+        try:
+            create_expense(
+                # The owner comes from the session. There is no user_id
+                # field and no hidden input, so the form cannot name an
+                # account to write into.
+                user_id,
+                category_id,
+                amount,
+                spent_on.isoformat(),
+                # NULL, not "": get_recent_expenses() already COALESCEs a
+                # missing description, and an empty string would quietly
+                # turn that into dead code that still looks alive.
+                submitted["description"] or None,
+            )
+        except sqlite3.IntegrityError:
+            # A category deleted between the check above and this insert —
+            # the same race register() covers for an email taken mid-flight.
+            error = INVALID_CATEGORY
+        else:
+            # Redirect, so a refresh cannot resubmit. Deliberately bare: a
+            # date filter carried over from the page they came from could
+            # exclude the very row they just added, and a form that appears
+            # to have done nothing is worse than a reset filter.
+            return redirect(url_for("profile"))
+
+    # Hand back all four fields, so a rejected entry is corrected rather
+    # than retyped. Nothing was written on any path that reaches here.
+    return render_template(
+        "add_expense.html",
+        categories=categories,
+        today=today,
+        max_description=MAX_DESCRIPTION_LENGTH,
+        error=error,
+        submitted=submitted,
+    )
+
+
 # ------------------------------------------------------------------ #
 # Placeholder routes — students will implement these                  #
 # ------------------------------------------------------------------ #
-
-@app.route("/expenses/add")
-def add_expense():
-    return "Add expense — coming in Step 8"
-
 
 @app.route("/expenses/<int:id>/edit")
 def edit_expense(id):

@@ -24,7 +24,8 @@ static/css/style.css    all shared styling; :root holds every design token
 static/css/landing.css  landing-page-only styling
 conftest.py             at the ROOT, not in tests/ — see its docstring for why
 tests/                  test_db.py, test_register.py, test_login.py,
-                        test_profile.py, test_date_filter.py
+                        test_profile.py, test_date_filter.py,
+                        test_add_expense.py
 .claude/specs/          one spec per roadmap step
 spendly.db              gitignored; recreated on boot
 ```
@@ -61,7 +62,7 @@ disables `ON DELETE CASCADE`.
 | 05 | Wire the profile page to real queries | `05-profile-queries.md` | **Complete** |
 | 06 | Backend routes for the profile page | `06-profile-routes.md` | **Complete** |
 | 07 | Date filter for the profile page | `07-date-filter-profile-page.md` | **Complete** |
-| 08 | Add expense | — | Stub: `/expenses/add` |
+| 08 | Add expense | `08-add-expense.md` | **Complete** |
 | 09 | Edit expense | — | Stub: `/expenses/<int:id>/edit` |
 | 10 | Delete expense | — | Stub: `/expenses/<int:id>/delete` |
 
@@ -94,6 +95,17 @@ Placeholder routes live in their own commented section at the bottom of
   that needs a range reuses this helper and aliases its table `e`; it does not
   build its own fragment. The range is always an extra condition on top of
   `WHERE user_id = ?`, never a replacement for it.
+- `get_categories()` is the one source of the category list: the add-expense
+  `<select>` is built from it *and* the route checks the submitted
+  `category_id` against it. `DEFAULT_CATEGORIES` lives in `database/db.py`,
+  so a list of names written out in a template would be free to drift.
+- `create_expense()` takes its `user_id` from `session`, never from the
+  form. There is no `user_id` field and no hidden input on any write form —
+  one that could name its own owner would be a way to write into another
+  account. Edit and delete inherit this rule.
+- A blank description is stored as `NULL`, not `""`. `get_recent_expenses()`
+  already `COALESCE`s a missing one, and an empty string would quietly turn
+  that into dead code that still looks alive.
 
 ### Routes
 - Validate on the server even when HTML attributes already validate on the
